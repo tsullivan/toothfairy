@@ -1,3 +1,18 @@
+class SceneGenerator {
+  generate(sceneIndex: number, width: number, streetY: number) {
+    const houses: { x: number; y: number; hasNightLight: boolean; collected: boolean }[] = [];
+    const base = 10 + sceneIndex * 2;
+    const chance = Math.max(0.2, 0.6 - sceneIndex * 0.05);
+    const spacing = Math.max(50, Math.floor((width - 200) / base));
+    for (let i = 0; i < base; i++) {
+      const x = 100 + i * spacing;
+      const y = streetY - 30;
+      houses.push({ x, y, hasNightLight: Math.random() < chance, collected: false });
+    }
+    return houses;
+  }
+}
+
 export class Game {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -10,6 +25,10 @@ export class Game {
   private timerSeconds = 120; // 2 minute night
   private timeLeft = this.timerSeconds;
   private teeth = 0;
+  private sceneIndex = 0;
+  private sceneGenerator = new SceneGenerator();
+  private isTransitioning = false;
+  private isEnding = false;
 
   private x = 100;
   private y = 300;
@@ -19,6 +38,18 @@ export class Game {
 
   private houses: { x: number; y: number; hasNightLight: boolean; collected: boolean }[] = [];
 
+  // street/cart layout
+  private streetY = 380;
+  private streetHeight = 220;
+  private cart = {
+    x: 40,
+    y: this.streetY + this.streetHeight / 2,
+    w: 48,
+    h: 30,
+    speed: 420,
+    moving: false,
+  };
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     const ctx = canvas.getContext("2d");
@@ -26,23 +57,57 @@ export class Game {
     this.ctx = ctx;
 
     this.resize();
+    
+    this.setListeners();
+
+    this.initHouses();
+    // help message
+    this.initOverlay();
+  }
+  
+  private setListeners() {
     window.addEventListener("resize", () => this.resize());
 
     window.addEventListener("keydown", (e) => this.keys.add(e.key));
     window.addEventListener("keyup", (e) => this.keys.delete(e.key));
 
-    this.initHouses();
+    // if user begins playing, clear overlay immediately
+    window.addEventListener("keydown", () => {
+      const event = new Event("clearOverlay");
+      window.dispatchEvent(event);
+    });
+    
+    // add listener to start running when overlay cleared
+    window.addEventListener("clearOverlay", () => {
+      this.running = true;
+    }, { once: true });
   }
 
   private initHouses() {
-    // Create some houses along the street with random nightlights
-    for (let i = 0; i < 10; i++) {
-      this.houses.push({ x: 150 + i * 60, y: 350, hasNightLight: Math.random() > 0.6, collected: false });
+    this.houses = this.sceneGenerator.generate(this.sceneIndex, this.width, this.streetY);
+  }
+
+  private initOverlay() {
+    const overlay = document.getElementById("overlay");
+    if (overlay) {
+      overlay.innerHTML = `<div class="help">- Move: Arrow keys<br>— Collect: Spacebar (when touching a lit window)<br> — Proceed: Move to the cart and press Spacebar</div>`;
     }
+
+    // handle custom event to clear overlay
+    window.addEventListener("clearOverlay", () => {
+      if (this.running && overlay) {
+        overlay.innerHTML = "";
+      }
+    });
   }
 
   start() {
-    this.running = true;
+    // set timer for custom event to clear overlay after few seconds
+    setTimeout(() => {
+      const event = new Event("clearOverlay");
+      window.dispatchEvent(event);
+    }, 8000);
+    
     this.last = performance.now();
     requestAnimationFrame((t) => this.frame(t));
   }
@@ -53,48 +118,91 @@ export class Game {
 
     if (this.running) {
       this.update(dt);
-      this.render();
-      requestAnimationFrame((t) => this.frame(t));
     }
+    this.render();
+    requestAnimationFrame((t) => this.frame(t));
   }
 
   private update(dt: number) {
     // Timer
     this.timeLeft = Math.max(0, this.timeLeft - dt);
-    if (this.timeLeft <= 0) {
-      this.endNight();
+    if (this.timeLeft <= 0 && !this.isEnding) {
+      // begin end sequence: cart rides off, then show earnings
+      this.isEnding = true;
+      this.cart.moving = true;
       return;
     }
 
-    // Movement
-    if (this.keys.has("ArrowLeft") || this.keys.has("a")) this.x -= this.speed * dt;
-    if (this.keys.has("ArrowRight") || this.keys.has("d")) this.x += this.speed * dt;
-    if (this.keys.has("ArrowUp") || this.keys.has("w")) this.y -= this.speed * dt;
-    if (this.keys.has("ArrowDown") || this.keys.has("s")) this.y += this.speed * dt;
+    // Movement (disabled during transitioning or ending)
+    if (!this.isTransitioning && !this.isEnding) {
+      if (this.keys.has("ArrowLeft") || this.keys.has("a")) this.x -= this.speed * dt;
+      if (this.keys.has("ArrowRight") || this.keys.has("d")) this.x += this.speed * dt;
+      if (this.keys.has("ArrowUp") || this.keys.has("w")) this.y -= this.speed * dt;
+      if (this.keys.has("ArrowDown") || this.keys.has("s")) this.y += this.speed * dt;
+    }
 
     // Clamp
     this.x = Math.max(0, Math.min(this.width, this.x));
     this.y = Math.max(0, Math.min(this.height, this.y));
 
-    // Collect teeth when near a house and pressing space
-    if (this.keys.has(" ") || this.keys.has("Space") || this.keys.has("Enter")) {
+    // Collect teeth when touching a house and pressing Spacebar (no Enter)
+    const spacePressed = this.keys.has(" ") || this.keys.has("Space") || this.keys.has("Spacebar");
+    if (spacePressed && !this.isTransitioning && !this.isEnding) {
       for (const h of this.houses) {
         if (!h.collected && h.hasNightLight) {
-          const dx = this.x - h.x;
-          const dy = this.y - h.y;
-          const dist = Math.sqrt(dx * dx + dy * dy);
-          if (dist < 40) {
+          if (this.circleRectCollision(this.x, this.y, 12, h.x - 20, h.y - 40, 40, 40)) {
             h.collected = true;
             this.teeth += 1;
-            // simple debounce so one long space press doesn't collect many
+            // debounce
             this.keys.delete(" ");
             this.keys.delete("Space");
-            this.keys.delete("Enter");
+            this.keys.delete("Spacebar");
             break;
           }
         }
       }
+
+      // If touching cart and pressing Spacebar, start scene transition
+      if (this.circleRectCollision(this.x, this.y, 12, this.cart.x, this.cart.y - this.cart.h / 2, this.cart.w, this.cart.h)) {
+        // start cart moving left to transition
+        this.isTransitioning = true;
+        this.cart.moving = true;
+        // debounce
+        this.keys.delete(" ");
+        this.keys.delete("Space");
+        this.keys.delete("Spacebar");
+      }
     }
+
+    // Advance cart if moving (either transition or end)
+    if (this.cart.moving) {
+      this.cart.x -= this.cart.speed * dt;
+      // when cart fully off-screen, either transition scene or end night
+      if (this.cart.x + this.cart.w < 0) {
+        if (this.isEnding) {
+          this.endNight();
+          return;
+        }
+        if (this.isTransitioning) {
+          // prepare next scene
+          this.sceneIndex += 1;
+          this.houses = this.sceneGenerator.generate(this.sceneIndex, this.width, this.streetY);
+          // reset cart position and states
+          this.cart.x = 40;
+          this.cart.moving = false;
+          this.isTransitioning = false;
+        }
+      }
+    }
+  }
+
+  // circle-rect collision helper
+  private circleRectCollision(cx: number, cy: number, r: number, rx: number, ry: number, rw: number, rh: number) {
+    const closestX = Math.max(rx, Math.min(cx, rx + rw));
+    const closestY = Math.max(ry, Math.min(cy, ry + rh));
+    const dx = cx - closestX;
+    const dy = cy - closestY;
+    return dx * dx + dy * dy <= r * r;
   }
 
   private endNight() {
@@ -123,7 +231,7 @@ export class Game {
 
     // Street
     ctx.fillStyle = "#3a3a3a";
-    ctx.fillRect(0, 380, this.width, 220);
+    ctx.fillRect(0, this.streetY, this.width, this.streetHeight);
 
     // Houses
     for (const h of this.houses) {
@@ -142,6 +250,20 @@ export class Game {
     ctx.arc(this.x, this.y, 12, 0, Math.PI * 2);
     ctx.fill();
 
+    // Cart
+    ctx.save();
+    ctx.fillStyle = "#6b4f3a";
+    ctx.fillRect(this.cart.x, this.cart.y - this.cart.h / 2, this.cart.w, this.cart.h);
+    // wheels
+    ctx.fillStyle = "#111";
+    ctx.beginPath();
+    ctx.arc(this.cart.x + 10, this.cart.y + this.cart.h / 2 - 4, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(this.cart.x + this.cart.w - 10, this.cart.y + this.cart.h / 2 - 4, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
     // HUD
     ctx.fillStyle = "#fff";
     ctx.font = "16px sans-serif";
@@ -158,5 +280,7 @@ export class Game {
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
     this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    // update layout dependent positions
+    this.cart.y = this.streetY + this.streetHeight / 2;
   }
 }
