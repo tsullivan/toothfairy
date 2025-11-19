@@ -1,4 +1,4 @@
-import { overlayClear$, clearOverlay } from "./events";
+import { overlayClear$, clearOverlay, spaceActive$ } from "./events";
 
 class SceneGenerator {
   generate(sceneIndex: number, width: number, streetY: number) {
@@ -63,6 +63,7 @@ export class Game {
   private speed = 180; // px per second
 
   private keys = new Set<string>();
+  private spaceActive = false;
 
   private houses: Array<{
     x: number;
@@ -114,6 +115,9 @@ export class Game {
       this.running = true;
       startSub.unsubscribe();
     });
+
+    // subscribe to Space active signal (throttled to 0.1s by events)
+    spaceActive$.subscribe((v) => (this.spaceActive = v));
   }
 
   private initHouses() {
@@ -185,10 +189,7 @@ export class Game {
     this.x = Math.max(0, Math.min(this.width, this.x));
     this.y = Math.max(0, Math.min(this.height, this.y));
 
-    // Collect teeth when touching a house and pressing Spacebar (no Enter)
-    const spacePressed =
-      this.keys.has(" ") || this.keys.has("Space") || this.keys.has("Spacebar");
-    if (spacePressed && !this.isTransitioning && !this.isEnding) {
+    if (this.spaceActive && !this.isTransitioning && !this.isEnding) {
       for (const h of this.houses) {
         if (!h.collected && h.hasNightLight) {
           if (
@@ -204,10 +205,6 @@ export class Game {
           ) {
             h.collected = true;
             this.teeth += 1;
-            // debounce
-            this.keys.delete(" ");
-            this.keys.delete("Space");
-            this.keys.delete("Spacebar");
             break;
           }
         }
@@ -228,10 +225,6 @@ export class Game {
         // start cart moving left to transition
         this.isTransitioning = true;
         this.cart.moving = true;
-        // debounce
-        this.keys.delete(" ");
-        this.keys.delete("Space");
-        this.keys.delete("Spacebar");
       }
     }
 
