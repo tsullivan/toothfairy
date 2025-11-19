@@ -285,8 +285,8 @@ export class Game {
 
   private calculateEarnings(teeth: number) {
     if (teeth <= 5) return teeth * 0.1;
-    if (teeth <= 10) return teeth * 0.22;
-    return teeth * 0.5;
+    if (teeth <= 10) return teeth * 0.15;
+    return teeth * 0.2;
   }
 
   private render() {
