@@ -1,4 +1,5 @@
-import { overlayClear$, clearOverlay, spaceActive$ } from "./events";
+import { spaceActive$ } from "./controls";
+import { gameEnd$, endGame, gameStart$, startGame } from "./events";
 import { generateScene, House } from "./scene";
 import { generateCart, Cart } from "./cart";
 
@@ -23,15 +24,13 @@ export class Game {
   private running = false;
 
   // Gameplay state
-  private timerSeconds = 120; // 2 minute night
+  private timerSeconds = 30; // 30 second night
   private timeLeft = this.timerSeconds;
-  // teeth currently in the Tooth Fairy's bag (resets on visiting cart)
-  private bag = 0;
-  // teeth that have been delivered at the cart (counts toward final score)
-  private delivered = 0;
+  private bag = 0; // teeth currently in the Tooth Fairy's bag (resets on visiting cart)
+  private delivered = 0; // teeth that have been delivered at the cart (counts toward final score)
   private sceneIndex = 0;
   private isTransitioning = false;
-  private isEnding = false;
+  private isEnding = false; // `isEnding` marks that the night has finished and the cart should ride off.
 
   private x = 100;
   private y = 300;
@@ -57,30 +56,29 @@ export class Game {
     this.cart = generateCart(this.streetY, this.streetHeight);
 
     this.resize();
-
     this.setListeners();
-
     this.initHouses();
-    // help message
-    this.initOverlay();
+    this.initOverlay(); // help message
   }
 
   private setListeners() {
     window.addEventListener("resize", () => this.resize());
-
     window.addEventListener("keydown", (e) => this.keys.add(e.key));
     window.addEventListener("keyup", (e) => this.keys.delete(e.key));
 
     // if user begins playing, clear overlay immediately (signal via RxJS)
     window.addEventListener("keydown", () => {
-      clearOverlay();
+      startGame();
     });
 
     // add one-time subscription to start running when overlay cleared
-    const startSub = overlayClear$.subscribe(() => {
+    const startSub = gameStart$.subscribe(() => {
       this.running = true;
       startSub.unsubscribe();
     });
+
+    // subscribe to game end signal so external handlers (and this Game) can respond
+    gameEnd$.subscribe(() => this.endNight());
 
     // subscribe to Space active signal (throttled to 0.1s by events)
     spaceActive$.subscribe((v) => (this.spaceActive = v));
@@ -97,7 +95,7 @@ export class Game {
     }
 
     // clear overlay when signaled via RxJS
-    overlayClear$.subscribe(() => {
+    gameStart$.subscribe(() => {
       if (this.running && overlay) {
         overlay.innerHTML = "";
       }
@@ -107,7 +105,7 @@ export class Game {
   start() {
     // set timer for custom event to clear overlay after few seconds
     setTimeout(() => {
-      clearOverlay();
+      startGame();
     }, 8000);
 
     this.last = performance.now();
@@ -200,13 +198,18 @@ export class Game {
       // when cart fully off-screen, either transition scene or end night
       if (this.cart.x + this.cart.w < 0) {
         if (this.isEnding) {
-          this.endNight();
+          // emit end signal for any subscribers; Game has subscribed above to call endNight()
+          endGame();
           return;
         }
         if (this.isTransitioning) {
           // prepare next scene
           this.sceneIndex += 1;
-          this.houses = generateScene(this.sceneIndex, this.width, this.streetY);
+          this.houses = generateScene(
+            this.sceneIndex,
+            this.width,
+            this.streetY
+          );
           // reset cart position and states
           this.cart.x = 40;
           this.cart.moving = false;
@@ -239,7 +242,9 @@ export class Game {
     const earnings = this.calculateEarnings(this.delivered);
     const overlay = document.getElementById("overlay");
     if (overlay) {
-      overlay.innerHTML = `<div class="results">Night over — Delivered: ${this.delivered} — Earnings: $${earnings.toFixed(2)}</div>`;
+      overlay.innerHTML = `<div class="results">Night over — Delivered: ${
+        this.delivered
+      } — Earnings: $${earnings.toFixed(2)}</div>`;
     }
   }
 
@@ -265,11 +270,21 @@ export class Game {
     for (const h of this.houses) {
       // house body
       ctx.fillStyle = h.collected ? "#2d2d2d" : "#8b5e3c";
-      ctx.fillRect(h.x - HOUSE_HALF_W, h.y - HOUSE_TOP_OFFSET, HOUSE_W, HOUSE_H);
+      ctx.fillRect(
+        h.x - HOUSE_HALF_W,
+        h.y - HOUSE_TOP_OFFSET,
+        HOUSE_W,
+        HOUSE_H
+      );
 
       // window
       ctx.fillStyle = h.hasNightLight && !h.collected ? "#ffd86b" : "#222";
-      ctx.fillRect(h.x - WINDOW_OFFSET_X, h.y - WINDOW_OFFSET_Y, WINDOW_W, WINDOW_H);
+      ctx.fillRect(
+        h.x - WINDOW_OFFSET_X,
+        h.y - WINDOW_OFFSET_Y,
+        WINDOW_W,
+        WINDOW_H
+      );
     }
 
     // Player (simple circle)
