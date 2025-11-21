@@ -15,6 +15,22 @@ const WINDOW_H = 15;
 const WINDOW_OFFSET_X = 10; // h.x - 10
 const WINDOW_OFFSET_Y = 30; // h.y - 30
 
+function circleRectCollision(
+  cx: number,
+  cy: number,
+  r: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number
+) {
+  const closestX = Math.max(rx, Math.min(cx, rx + rw));
+  const closestY = Math.max(ry, Math.min(cy, ry + rh));
+  const dx = cx - closestX;
+  const dy = cy - closestY;
+  return dx * dx + dy * dy <= r * r;
+}
+
 export class Game {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -153,7 +169,7 @@ export class Game {
       for (const h of this.houses) {
         if (!h.collected && h.hasNightLight) {
           if (
-            this.circleRectCollision(
+            circleRectCollision(
               this.x,
               this.y,
               PLAYER_RADIUS,
@@ -172,7 +188,7 @@ export class Game {
 
       // If touching cart and pressing Spacebar, start scene transition
       if (
-        this.circleRectCollision(
+        circleRectCollision(
           this.x,
           this.y,
           PLAYER_RADIUS,
@@ -219,23 +235,6 @@ export class Game {
     }
   }
 
-  // circle-rect collision helper
-  private circleRectCollision(
-    cx: number,
-    cy: number,
-    r: number,
-    rx: number,
-    ry: number,
-    rw: number,
-    rh: number
-  ) {
-    const closestX = Math.max(rx, Math.min(cx, rx + rw));
-    const closestY = Math.max(ry, Math.min(cy, ry + rh));
-    const dx = cx - closestX;
-    const dy = cy - closestY;
-    return dx * dx + dy * dy <= r * r;
-  }
-
   private endNight() {
     this.running = false;
     // Compute earnings
@@ -254,21 +253,21 @@ export class Game {
     return teeth * 0.2;
   }
 
-  private render() {
+  private renderBackground() {
     const ctx = this.ctx;
-    ctx.clearRect(0, 0, this.width, this.height);
-
-    // Background sky
     ctx.fillStyle = "#0b2a4a";
     ctx.fillRect(0, 0, this.width, this.height);
+  }
 
-    // Street
+  private renderStreet() {
+    const ctx = this.ctx;
     ctx.fillStyle = "#3a3a3a";
     ctx.fillRect(0, this.streetY, this.width, this.streetHeight);
+  }
 
-    // Houses
+  private renderHouses() {
+    const ctx = this.ctx;
     for (const h of this.houses) {
-      // house body
       ctx.fillStyle = h.collected ? "#2d2d2d" : "#8b5e3c";
       ctx.fillRect(
         h.x - HOUSE_HALF_W,
@@ -277,7 +276,6 @@ export class Game {
         HOUSE_H
       );
 
-      // window
       ctx.fillStyle = h.hasNightLight && !h.collected ? "#ffd86b" : "#222";
       ctx.fillRect(
         h.x - WINDOW_OFFSET_X,
@@ -286,14 +284,18 @@ export class Game {
         WINDOW_H
       );
     }
+  }
 
-    // Player (simple circle)
+  private renderPlayer() {
+    const ctx = this.ctx;
     ctx.fillStyle = "#ffffff";
     ctx.beginPath();
     ctx.arc(this.x, this.y, PLAYER_RADIUS, 0, Math.PI * 2);
     ctx.fill();
+  }
 
-    // Cart
+  private renderCart() {
+    const ctx = this.ctx;
     ctx.save();
     ctx.fillStyle = "#6b4f3a";
     ctx.fillRect(
@@ -323,13 +325,26 @@ export class Game {
     );
     ctx.fill();
     ctx.restore();
+  }
 
-    // HUD
+  private renderHUD() {
+    const ctx = this.ctx;
     ctx.fillStyle = "#fff";
     ctx.font = "16px sans-serif";
     ctx.fillText(`Time: ${Math.ceil(this.timeLeft)}s`, 10, 20);
     ctx.fillText(`Bag: ${this.bag}`, 10, 40);
     ctx.fillText(`Delivered: ${this.delivered}`, 10, 60);
+  }
+
+  private render() {
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.width, this.height);
+    this.renderBackground();
+    this.renderStreet();
+    this.renderHouses();
+    this.renderPlayer();
+    this.renderCart();
+    this.renderHUD();
   }
 
   private resize() {
