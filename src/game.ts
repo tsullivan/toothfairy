@@ -1,45 +1,18 @@
 import { overlayClear$, clearOverlay, spaceActive$ } from "./events";
+import { generateScene, House } from "./scene";
+import { generateCart, Cart } from "./cart";
 
-class SceneGenerator {
-  generate(sceneIndex: number, width: number, streetY: number) {
-    const houses: Array<{
-      //
-      x: number;
-      y: number;
-      hasNightLight: boolean;
-      collected: boolean;
-    }> = [];
-    
-    const base = 10 + sceneIndex * 2;
-    const chance = Math.max(0.2, 0.6 - sceneIndex * 0.05);
+// Layout / geometry constants to avoid magic numbers
+const PLAYER_RADIUS = 12;
+const HOUSE_W = 40;
+const HOUSE_H = 40;
+const HOUSE_HALF_W = HOUSE_W / 2; // 20
+const HOUSE_TOP_OFFSET = HOUSE_H; // used as y-offset from house anchor to top (matches previous h.y - 40)
 
-    // Layout constants
-    const HOUSES_PER_ROW = 10;
-    const ROW_HEIGHT = 60; // vertical spacing between rows
-    const MAX_HOUSES = 50; // hard cap for performance/space
-
-    // Cap the number of houses per scene
-    const count = Math.min(base, MAX_HOUSES);
-
-    // Determine spacing across a single row (use HOUSES_PER_ROW as max columns)
-    const cols = Math.min(count, HOUSES_PER_ROW);
-    const HOUSE_SPACING = Math.max(50, Math.floor((width - 200) / cols));
-
-    for (let i = 0; i < count; i++) {
-      const row = Math.floor(i / HOUSES_PER_ROW);
-      const col = i % HOUSES_PER_ROW;
-      const x = 100 + col * HOUSE_SPACING;
-      const y = streetY - 30 - row * ROW_HEIGHT;
-      houses.push({
-        x,
-        y,
-        hasNightLight: Math.random() < chance,
-        collected: false,
-      });
-    }
-    return houses;
-  }
-}
+const WINDOW_W = 20;
+const WINDOW_H = 15;
+const WINDOW_OFFSET_X = 10; // h.x - 10
+const WINDOW_OFFSET_Y = 30; // h.y - 30
 
 export class Game {
   private canvas: HTMLCanvasElement;
@@ -52,9 +25,11 @@ export class Game {
   // Gameplay state
   private timerSeconds = 120; // 2 minute night
   private timeLeft = this.timerSeconds;
-  private teeth = 0;
+  // teeth currently in the Tooth Fairy's bag (resets on visiting cart)
+  private bag = 0;
+  // teeth that have been delivered at the cart (counts toward final score)
+  private delivered = 0;
   private sceneIndex = 0;
-  private sceneGenerator = new SceneGenerator();
   private isTransitioning = false;
   private isEnding = false;
 
@@ -65,30 +40,21 @@ export class Game {
   private keys = new Set<string>();
   private spaceActive = false;
 
-  private houses: Array<{
-    x: number;
-    y: number;
-    hasNightLight: boolean;
-    collected: boolean;
-  }> = [];
+  private houses: House[] = [];
 
   // street/cart layout
   private streetY = 380;
   private streetHeight = 220;
-  private cart = {
-    x: 40,
-    y: this.streetY + this.streetHeight / 2,
-    w: 48,
-    h: 30,
-    speed: 420,
-    moving: false,
-  };
+  private cart: Cart;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("2D context not available");
     this.ctx = ctx;
+
+    // initialize cart from helper before layout/resize runs
+    this.cart = generateCart(this.streetY, this.streetHeight);
 
     this.resize();
 
@@ -121,11 +87,7 @@ export class Game {
   }
 
   private initHouses() {
-    this.houses = this.sceneGenerator.generate(
-      this.sceneIndex,
-      this.width,
-      this.streetY
-    );
+    this.houses = generateScene(this.sceneIndex, this.width, this.streetY);
   }
 
   private initOverlay() {
@@ -196,15 +158,15 @@ export class Game {
             this.circleRectCollision(
               this.x,
               this.y,
-              12,
-              h.x - 20,
-              h.y - 40,
-              40,
-              40
+              PLAYER_RADIUS,
+              h.x - HOUSE_HALF_W,
+              h.y - HOUSE_TOP_OFFSET,
+              HOUSE_W,
+              HOUSE_H
             )
           ) {
             h.collected = true;
-            this.teeth += 1;
+            this.bag += 1;
             break;
           }
         }
@@ -215,14 +177,18 @@ export class Game {
         this.circleRectCollision(
           this.x,
           this.y,
-          12,
+          PLAYER_RADIUS,
           this.cart.x,
           this.cart.y - this.cart.h / 2,
           this.cart.w,
           this.cart.h
         )
       ) {
-        // start cart moving left to transition
+        // deliver bag contents if any, then start cart moving left to transition
+        if (this.bag > 0) {
+          this.delivered += this.bag;
+          this.bag = 0;
+        }
         this.isTransitioning = true;
         this.cart.moving = true;
       }
@@ -240,11 +206,7 @@ export class Game {
         if (this.isTransitioning) {
           // prepare next scene
           this.sceneIndex += 1;
-          this.houses = this.sceneGenerator.generate(
-            this.sceneIndex,
-            this.width,
-            this.streetY
-          );
+          this.houses = generateScene(this.sceneIndex, this.width, this.streetY);
           // reset cart position and states
           this.cart.x = 40;
           this.cart.moving = false;
@@ -274,12 +236,10 @@ export class Game {
   private endNight() {
     this.running = false;
     // Compute earnings
-    const earnings = this.calculateEarnings(this.teeth);
+    const earnings = this.calculateEarnings(this.delivered);
     const overlay = document.getElementById("overlay");
     if (overlay) {
-      overlay.innerHTML = `<div class="results">Night over — Teeth: ${
-        this.teeth
-      } — Earnings: $${earnings.toFixed(2)}</div>`;
+      overlay.innerHTML = `<div class="results">Night over — Delivered: ${this.delivered} — Earnings: $${earnings.toFixed(2)}</div>`;
     }
   }
 
@@ -305,17 +265,17 @@ export class Game {
     for (const h of this.houses) {
       // house body
       ctx.fillStyle = h.collected ? "#2d2d2d" : "#8b5e3c";
-      ctx.fillRect(h.x - 20, h.y - 40, 40, 40);
+      ctx.fillRect(h.x - HOUSE_HALF_W, h.y - HOUSE_TOP_OFFSET, HOUSE_W, HOUSE_H);
 
       // window
       ctx.fillStyle = h.hasNightLight && !h.collected ? "#ffd86b" : "#222";
-      ctx.fillRect(h.x - 10, h.y - 30, 20, 15);
+      ctx.fillRect(h.x - WINDOW_OFFSET_X, h.y - WINDOW_OFFSET_Y, WINDOW_W, WINDOW_H);
     }
 
     // Player (simple circle)
     ctx.fillStyle = "#ffffff";
     ctx.beginPath();
-    ctx.arc(this.x, this.y, 12, 0, Math.PI * 2);
+    ctx.arc(this.x, this.y, PLAYER_RADIUS, 0, Math.PI * 2);
     ctx.fill();
 
     // Cart
@@ -353,7 +313,8 @@ export class Game {
     ctx.fillStyle = "#fff";
     ctx.font = "16px sans-serif";
     ctx.fillText(`Time: ${Math.ceil(this.timeLeft)}s`, 10, 20);
-    ctx.fillText(`Teeth: ${this.teeth}`, 10, 40);
+    ctx.fillText(`Bag: ${this.bag}`, 10, 40);
+    ctx.fillText(`Delivered: ${this.delivered}`, 10, 60);
   }
 
   private resize() {
